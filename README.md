@@ -38,6 +38,13 @@ Other scripts: `npm run typecheck`, `npm test`.
   high–low range. Marks the point of control (busiest level, `POC`) and the value area (`VAH`/`VAL`, default 70%
   of the volume around it); levels (10–200) and value-area percentage (50–95) are settings, remembered. It always
   describes what is on screen, so it changes as you scroll and zoom.
+  **Market profile / TPO** (`TPO` button, off by default): one letter profile per UTC-day session, behind the candles. The
+  session is cut into time periods (30 or 60 minutes, never shorter than the candles), each period gets a letter (A, B,
+  …), and every price row a period traded through collects that letter, coloured from blue (early) to orange (late). The
+  shaded value area (default 70% of all letters, grown from the point of control by the two-row rule), the highlighted
+  point of control, dotted initial-balance lines (periods A and B) and amber single-print marks come with a legend. Built
+  from candles alone, so it works on every feed; it needs a timeframe under 1 day and marks sessions that began before
+  the loaded candles as partly loaded. Letters turn into blocks when there is no room for them.
   **Order flow footprint** (`FP` button, off by default): for every candle and price row, the volume sold at the bid and
   bought at the ask (from Binance's trade stream), with bold imbalances (3x diagonal), the busiest row outlined, a
   per-candle delta, and numbers once a candle is wide enough. Rows are at least 11 px tall on a round price step. Trades are
@@ -75,6 +82,7 @@ src/lib/trading/
   timeframes.ts                     timeframes, candle aggregation/folding, time formatting
   chartview.ts                      chart zoom/scroll math
   indicators.ts                     SMA/EMA, Bollinger Bands, Stochastic RSI (and the RSI it is built on) and their settings
+  tpo.ts                            market profile (TPO): sessions, letters, point of control, value area, initial balance
   footprint.ts                      order flow footprint: trade store (per minute and price level), rows, imbalances
   volumeprofile.ts                  visible-range volume profile: levels, point of control, value area
   fib.ts                            Fibonacci levels, time/price anchors, hit-testing, per-symbol storage
@@ -90,7 +98,7 @@ e2e/                                Playwright browser tests + the mocked Binanc
 
 `npm test` compiles `src/lib/trading` and runs the suites in `tests/`: fills and fees, book depletion and
 recovery, persistence validation, backup import hardening, slippage (including "estimate equals actual fill"),
-timeframes, the order flow footprint (trade store, rows, imbalances), the volume profile, Fibonacci levels and time/index mapping, the liquidation model (against a naive reference), moving averages, Bollinger Bands, RSI and Stochastic RSI (against naive references, plus a hand-checked textbook example, warm-up, bad data, settings), candle volume (including higher-timeframe volume built from the cumulative 1m stream), and
+timeframes, the market profile (sessions, letters, value area), the order flow footprint (trade store, rows, imbalances), the volume profile, Fibonacci levels and time/index mapping, the liquidation model (against a naive reference), moving averages, Bollinger Bands, RSI and Stochastic RSI (against naive references, plus a hand-checked textbook example, warm-up, bad data, settings), candle volume (including higher-timeframe volume built from the cumulative 1m stream), and
 history paging against a fake exchange.
 
 ### Browser tests (Playwright)
@@ -108,6 +116,7 @@ its order book is flat and every minute trades the same volume, which lets the t
 | --- | --- |
 | `chart-interaction` | wheel/drag/pinch/keyboard zoom and scroll, older-history paging, staying anchored to live candles |
 | `chart-timeframes` | timeframe buttons and commands, per-symbol caching, loading and failure states, simulated feed |
+| `chart-tpo` | every row's letters, POC, value area, initial balance and single prints against an independent calculation; periods, timeframes, partial sessions |
 | `chart-footprint` | backfill without double counting, exact buy/sell per row and candle, imbalances, 5m merging, colours, coverage, no-trade feeds |
 | `chart-volumeprofile` | every level against an independent calculation, POC and value area, settings, scroll/zoom, hover, no-volume feeds |
 | `chart-liquidation` | heatmap from volume and from open interest, exact levels and consumption times, fallback, fetch frequency |

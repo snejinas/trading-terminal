@@ -11,6 +11,22 @@ import {
 } from "react";
 import { BinanceMarket } from "@/lib/trading/binance";
 import {
+  TPO_LETTERS,
+  TPO_MAX_VA,
+  TPO_MIN_ROW_PX,
+  TPO_MIN_VA,
+  buildSessions,
+  effectivePeriodMs,
+  loadTpoConfig,
+  periodColor,
+  saveTpoConfig,
+  sessionStats,
+  tpoSupported,
+  type TpoConfig,
+  type TpoSession,
+  type TpoStats,
+} from "@/lib/trading/tpo";
+import {
   FP_MAX_CANDLES,
   FP_MIN_ROW_PX,
   FP_TEXT_MIN_SLOT,
@@ -269,7 +285,7 @@ function Chart({ market, sym, tf, loading }: { market: Feed; sym: string; tf: st
   const volOn = useRef(volShown);
   const [maCfg, setMaCfg] = useState<MaSlot[]>(loadMaConfig); // moving averages (remembered)
   const maRef = useRef(maCfg);
-  const [panel, setPanel] = useState<"ma" | "bb" | "stochrsi" | "vp" | "fib" | null>(null); // which indicator popover is open
+  const [panel, setPanel] = useState<"ma" | "bb" | "stochrsi" | "vp" | "tpo" | "fib" | null>(null); // which indicator popover is open
   const [bbCfg, setBbCfg] = useState<BbConfig>(loadBbConfig); // Bollinger Bands (remembered)
   const bbRef = useRef(bbCfg);
   const bbCache = useRef<{ key: string; bands: Bands } | null>(null);
@@ -295,6 +311,9 @@ function Chart({ market, sym, tf, loading }: { market: Feed; sym: string; tf: st
   const [fpShown, setFpShown] = useState(loadFootprintPref); // order flow footprint (remembered)
   const fpOn = useRef(fpShown);
   const fpCache = useRef<{ key: string; fps: (Footprint | null)[]; ims: [boolean, boolean][][] } | null>(null);
+  const [tpoCfg, setTpoCfg] = useState<TpoConfig>(loadTpoConfig); // market profile / TPO (remembered)
+  const tpoRef = useRef(tpoCfg);
+  const tpoCache = useRef<{ key: string; sessions: TpoSession[]; stats: (TpoStats | null)[] } | null>(null);
   const vpCache = useRef<{ key: string; prof: Profile; stats: ProfileStats | null } | null>(null);
   const srCache = useRef<{ key: string; k: (number | null)[]; d: (number | null)[] } | null>(null);
   const maCache = useRef<{ key: string; series: ((number | null)[] | null)[] } | null>(null);
@@ -613,6 +632,124 @@ function Chart({ market, sym, tf, loading }: { market: Feed; sym: string; tf: st
       ctx.fillRect(4, labelY, ctx.measureText(vpLabel).width + 12, 16);
       ctx.fillStyle = "#c7cfdd";
       ctx.fillText(vpLabel, 10, labelY + 8);
+    }
+
+    // market profile (TPO): one letter profile per UTC-day session, behind the candles
+    cv.dataset.tpo = "";
+    if (tpoRef.current.enabled) {
+      const tc = tpoRef.current;
+      const labelRow = [liqOn.current, vpRef.current.enabled, fpOn.current].filter(Boolean).length;
+      const labelY = priceBottom - 20 - 18 * labelRow;
+      let tpoLabel = "";
+      if (!tpoSupported(tfMs)) {
+        cv.dataset.tpo = JSON.stringify({ available: false, reason: "timeframe" });
+        tpoLabel = "TPO · needs a timeframe shorter than 1 day";
+      } else {
+        const periodMs = effectivePeriodMs(tc.periodMin, tfMs);
+        const tstep = niceStep((hi - lo) / Math.max(4, Math.floor((priceBottom - pad) / TPO_MIN_ROW_PX)));
+        const lastB = all[all.length - 1];
+        const tKey = `${sym}|${tf}|${all.length}|${all[0].t}|${newest}|${lastB.h}|${lastB.l}|${tstep}|${periodMs}|${tc.va}`;
+        if (tpoCache.current?.key !== tKey) {
+          const sessions = buildSessions(all, tstep, periodMs);
+          tpoCache.current = { key: tKey, sessions, stats: sessions.map((s) => sessionStats(s, tc.va / 100)) };
+        }
+        const { sessions, stats } = tpoCache.current;
+        const t0v = data[0].t;
+        const t1v = data[data.length - 1].t + tfMs;
+        const rowPx = (priceBottom - pad) / ((hi - lo) / tstep);
+        const vis: number[] = [];
+        sessions.forEach((s, i) => {
+          if (s.end > t0v && s.start < t1v) vis.push(i);
+        });
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, plotW, priceBottom);
+        ctx.clip();
+        for (const si of vis) {
+          const s = sessions[si];
+          const st = stats[si];
+          if (!st) continue;
+          const xs = xOf(timeToIndex(all, s.start, tfMs)) - step / 2;
+          const x0 = Math.max(xs, 2);
+          let maxLen = 1;
+          for (const r of s.rows) maxLen = Math.max(maxLen, r.periods.length);
+          const lw = Math.min(7.5, Math.max(1, Math.min(plotW - x0 - 4, plotW * 0.5)) / maxLen);
+          const letters = lw >= 5.5 && rowPx >= 8;
+          const nP = s.periods[s.periods.length - 1].index + 1;
+          ctx.font = `${Math.max(7, Math.min(10, Math.floor(rowPx) - 1))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.textAlign = "center";
+          s.rows.forEach((r, i) => {
+            const yTop = y((r.k + 1) * tstep);
+            const inVa = i >= st.vahRow && i <= st.valRow;
+            if (inVa) {
+              ctx.fillStyle = i === st.pocRow ? "rgba(250,250,250,0.22)" : "rgba(96,165,250,0.12)";
+              ctx.fillRect(x0 - 1, yTop, maxLen * lw + 2, rowPx);
+            }
+            if (r.periods.length === 1) {
+              ctx.fillStyle = "#f59e0b";
+              ctx.fillRect(Math.max(0, x0 - 4), yTop + 1, 2, Math.max(1, rowPx - 2)); // a single print
+            }
+            r.periods.forEach((pi, j) => {
+              const px = x0 + j * lw;
+              if (letters) {
+                ctx.fillStyle = periodColor(pi, nP);
+                ctx.fillText(s.periods.find((p) => p.index === pi)!.letter, px + lw / 2, yTop + rowPx / 2);
+              } else {
+                ctx.globalAlpha = 0.8;
+                ctx.fillStyle = periodColor(pi, nP);
+                ctx.fillRect(px, yTop + 0.5, Math.max(1, lw - 0.5), Math.max(1, rowPx - 1));
+                ctx.globalAlpha = 1;
+              }
+            });
+          });
+          if (st.ib) {
+            ctx.setLineDash([2, 3]);
+            ctx.strokeStyle = "rgba(255,255,255,0.4)";
+            ctx.beginPath();
+            for (const p of [st.ib.high, st.ib.low]) {
+              const iy = Math.round(y(p)) + 0.5;
+              ctx.moveTo(x0 - 2, iy);
+              ctx.lineTo(x0 + maxLen * lw + 2, iy);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+        ctx.restore();
+        ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        // the session under the cursor, else the newest one in view
+        const hm = mouse.current;
+        const hoverT = hm && hm.x < plotW ? all[Math.min(all.length - 1, Math.max(0, Math.floor(hm.x / step + start)))].t : null;
+        let pick = vis.length ? vis[vis.length - 1] : -1;
+        if (hoverT !== null) for (const si of vis) if (sessions[si].start <= hoverT && hoverT < sessions[si].end) pick = si;
+        const ps = pick >= 0 ? sessions[pick] : null;
+        const pst = pick >= 0 ? stats[pick] : null;
+        cv.dataset.tpo = JSON.stringify({
+          available: true,
+          step: tstep,
+          periodMs,
+          rowPx,
+          picked: ps ? ps.start : null,
+          sessions: vis.slice(-3).map((si) => ({
+            start: sessions[si].start,
+            partial: sessions[si].partial,
+            total: sessions[si].total,
+            periods: sessions[si].periods.map((p) => ({ index: p.index, letter: p.letter, low: p.low, high: p.high })),
+            rows: sessions[si].rows.map((r) => ({ k: r.k, price: r.price, letters: r.periods.map((i) => TPO_LETTERS[i]).join("") })),
+            stats: stats[si],
+          })),
+        });
+        tpoLabel =
+          ps && pst
+            ? `TPO · ${periodMs / 60000}m · POC ${fmt(pst.pocPrice, dp)} · VA ${tc.va}% ${fmt(pst.val, dp)}–${fmt(pst.vah, dp)}${pst.ib ? ` · IB ${fmt(pst.ib.low, dp)}–${fmt(pst.ib.high, dp)}` : ""}${ps.partial ? " · session partly loaded" : ""}`
+            : "TPO · no data in view";
+      }
+      ctx.fillStyle = "rgba(11,14,20,0.7)";
+      ctx.fillRect(4, labelY, ctx.measureText(tpoLabel).width + 12, 16);
+      ctx.fillStyle = "#c7cfdd";
+      ctx.fillText(tpoLabel, 10, labelY + 8);
     }
 
     // candles
@@ -1144,6 +1281,12 @@ function Chart({ market, sym, tf, loading }: { market: Feed; sym: string; tf: st
     saveStochRsiConfig(next);
     drawRef.current();
   }, []);
+  const updateTpo = useCallback((next: TpoConfig) => {
+    tpoRef.current = next;
+    setTpoCfg(next);
+    saveTpoConfig(next);
+    drawRef.current();
+  }, []);
   const updateVp = useCallback((next: VpConfig) => {
     vpRef.current = next;
     setVpCfg(next);
@@ -1496,6 +1639,16 @@ function Chart({ market, sym, tf, loading }: { market: Feed; sym: string; tf: st
           StochRSI
         </button>
         <button
+          aria-label="Market profile TPO"
+          aria-pressed={tpoCfg.enabled}
+          aria-expanded={panel === "tpo"}
+          title="Market profile (TPO): a letter per time period at each price traded, one profile per day"
+          onClick={() => setPanel((p) => (p === "tpo" ? null : "tpo"))}
+          className={`${btn} ${tpoCfg.enabled ? "text-white" : "text-slate-500"}`}
+        >
+          TPO
+        </button>
+        <button
           aria-label="Order flow footprint"
           aria-pressed={fpShown}
           title="Order flow footprint: volume sold at the bid | bought at the ask, per price level"
@@ -1591,6 +1744,28 @@ function Chart({ market, sym, tf, loading }: { market: Feed; sym: string; tf: st
               </button>
             </div>
           )}
+        </div>
+      )}
+      {panel === "tpo" && (
+        <div role="dialog" aria-label="Market profile TPO" className="mt-1 w-60 rounded border border-white/15 bg-[#10141c] p-2 shadow-lg">
+          <label className="flex items-center gap-2 py-0.5">
+            <input type="checkbox" aria-label="Show market profile" checked={tpoCfg.enabled} onChange={(e) => updateTpo({ ...tpoCfg, enabled: e.target.checked })} />
+            <span className="text-slate-200">Market profile (TPO)</span>
+          </label>
+          <label className="flex items-center justify-between gap-2 py-0.5">
+            <span className="text-slate-400">Letter every</span>
+            <select
+              aria-label="TPO period"
+              value={tpoCfg.periodMin}
+              onChange={(e) => updateTpo({ ...tpoCfg, periodMin: e.target.value === "60" ? 60 : 30 })}
+              className="rounded border border-white/15 bg-[#0b0e14] px-1 py-0.5 text-slate-200"
+            >
+              <option value={30}>30 minutes</option>
+              <option value={60}>60 minutes</option>
+            </select>
+          </label>
+          <NumField label="TPO value area percent" text="Value area %" value={tpoCfg.va} min={TPO_MIN_VA} max={TPO_MAX_VA} integer onCommit={(v) => updateTpo({ ...tpoCfg, va: v })} />
+          <div className="pt-1 text-slate-500">One profile per UTC day. Needs a timeframe under 1 day; never shorter than the candles.</div>
         </div>
       )}
       {panel === "vp" && (

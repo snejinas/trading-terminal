@@ -288,3 +288,46 @@ export const chartFp = (page: Page): Promise<FpState | null> =>
     const s = (c as HTMLCanvasElement).dataset.fp;
     return s ? JSON.parse(s) : null;
   });
+
+export interface TpoRowState {
+  k: number;
+  price: number;
+  letters: string;
+}
+export interface TpoSessionState {
+  start: number;
+  partial: boolean;
+  total: number;
+  periods: { index: number; letter: string; low: number; high: number }[];
+  rows: TpoRowState[];
+  stats: {
+    pocRow: number;
+    pocK: number;
+    pocPrice: number;
+    pocCount: number;
+    vahRow: number;
+    valRow: number;
+    vah: number;
+    val: number;
+    vaCount: number;
+    total: number;
+    ib: { high: number; low: number } | null;
+    singles: number[];
+  } | null;
+}
+export interface TpoState {
+  available: boolean;
+  reason?: string;
+  step?: number;
+  periodMs?: number;
+  rowPx?: number;
+  picked?: number | null;
+  sessions?: TpoSessionState[];
+}
+
+/** The market profile's model state (null while it is off). */
+export const chartTpo = (page: Page): Promise<TpoState | null> =>
+  chartCanvas(page).evaluate((c) => {
+    const s = (c as HTMLCanvasElement).dataset.tpo;
+    return s ? JSON.parse(s) : null;
+  });
